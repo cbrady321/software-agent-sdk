@@ -47,11 +47,19 @@ def remote_workspace():
     mock_reconcile_response.raise_for_status.return_value = None
     mock_reconcile_response.json.return_value = {"items": [], "next_page_id": None}
 
-    mock_client.request.side_effect = [
-        mock_conv_response,
-        mock_events_response,
-        mock_reconcile_response,
-    ]
+    responses = iter(
+        [mock_conv_response, mock_events_response, mock_reconcile_response]
+    )
+
+    def request(method, url, **kwargs):
+        response = next(responses)
+        if method == "POST" and url == "/api/conversations":
+            # The server echoes the requested limit in ConversationInfo.
+            info = response.json.return_value
+            info["max_iterations"] = kwargs["json"]["max_iterations"]
+        return response
+
+    mock_client.request.side_effect = request
 
     return workspace
 
