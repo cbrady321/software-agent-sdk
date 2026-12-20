@@ -65,6 +65,7 @@ from openhands.sdk.conversation.goal import (
     GoalStep,
     GoalVerdict,
 )
+from openhands.sdk.conversation.goal.controller import DEFAULT_STALL_ROUNDS
 from openhands.sdk.conversation.goal.prompts import RESUME_PROMPT
 from openhands.sdk.conversation.impl.local_conversation import (
     ACP_INFLIGHT_PROMPT_USER_MESSAGE_ID,
@@ -2085,6 +2086,7 @@ class EventService:
         *,
         judge_llm: LLM | None = None,
         max_iterations: int = 10,
+        stall_rounds: int | None = DEFAULT_STALL_ROUNDS,
     ) -> None:
         """Start a ``/goal`` loop inside this conversation.
 
@@ -2097,6 +2099,8 @@ class EventService:
             objective: The goal to pursue and audit against.
             judge_llm: LLM that grades completion. Defaults to the agent's LLM.
             max_iterations: Hard cap on audit rounds before giving up.
+            stall_rounds: Rounds repeating one outstanding set before the goal
+                ends stalled; None disables it.
 
         Raises:
             ServiceInactive: If the service is inactive.
@@ -2110,7 +2114,12 @@ class EventService:
         if judge_llm is None:
             raise ValueError("no_judge_llm")
         # GoalController validates the objective/max_iterations (raises ValueError).
-        controller = GoalController(objective, judge_llm, max_iterations=max_iterations)
+        controller = GoalController(
+            objective,
+            judge_llm,
+            max_iterations=max_iterations,
+            stall_rounds=stall_rounds,
+        )
         # Under _run_lock, atomically refuse a concurrent goal loop or active
         # conversation run; otherwise /goal could judge an unrelated transcript.
         async with self._run_lock:
@@ -2206,6 +2215,7 @@ class EventService:
                     status=status,
                     iteration=controller.iteration,
                     max_iterations=controller.max_iterations,
+                    stall_rounds=controller.stall_rounds,
                     objective=controller.objective,
                     verdict=verdict,
                 ).model_dump(),
@@ -2381,6 +2391,7 @@ class EventService:
             last["objective"],
             judge_llm,
             max_iterations=max_iterations or int(last["max_iterations"]),
+            stall_rounds=last.get("stall_rounds", DEFAULT_STALL_ROUNDS),
         )
         # Every resume runs at least one more audit round, so keep one round
         # in hand: a status persisted with the count already at the cap (by

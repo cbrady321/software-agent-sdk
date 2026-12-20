@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 from openhands.sdk.agent.acp_models import ACPEffortOption, ACPModelInfo
 from openhands.sdk.agent.base import AgentBase
 from openhands.sdk.conversation.conversation_stats import ConversationStats
+from openhands.sdk.conversation.goal.controller import DEFAULT_STALL_ROUNDS
 from openhands.sdk.conversation.request import (  # re-export for backward compat
     ACPEnabledAgent as ACPEnabledAgent,
     ConversationConfig as ConversationConfig,
@@ -748,6 +749,14 @@ class StartGoalRequest(BaseModel):
     objective: str = Field(description="The goal objective to pursue and audit.")
     max_iterations: int = Field(
         default=10, ge=1, description="Maximum audit rounds before giving up."
+    )
+    stall_rounds: int | None = Field(
+        default=DEFAULT_STALL_ROUNDS,
+        ge=2,
+        description=(
+            "End the goal as stalled after this many rounds with the same "
+            "outstanding requirements; null disables it."
+        ),
     )
 
 

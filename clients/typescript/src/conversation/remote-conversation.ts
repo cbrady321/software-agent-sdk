@@ -425,14 +425,22 @@ export class RemoteConversation implements IConversation {
   /**
    * Start a `/goal` loop inside this conversation: the agent pursues the
    * objective and is re-prompted after each run until a judge marks it done or
-   * `maxIterations` is reached. The loop runs in this conversation's history and
+   * `maxIterations` is reached, or stops as stalled after `stallRounds` audits
+   * report no progress (`null` turns that off). The loop runs in this conversation's history and
    * event stream — it does not fork. Throws on 409 if a run or goal loop is
    * already active, and on 400 for an invalid objective (e.g. empty).
    */
-  async startGoal(objective: string, maxIterations?: number): Promise<void> {
+  async startGoal(
+    objective: string,
+    maxIterations?: number,
+    stallRounds?: number | null
+  ): Promise<void> {
     const request: StartGoalRequest = { objective };
     if (maxIterations !== undefined) {
       request.max_iterations = maxIterations;
+    }
+    if (stallRounds !== undefined) {
+      request.stall_rounds = stallRounds;
     }
     await this.client.post(`/api/conversations/${this.id}/goal`, request);
   }

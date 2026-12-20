@@ -3,13 +3,13 @@
 A `/goal` loop pursues one objective inside an existing conversation: the
 server posts the objective as a user message, runs the agent, asks the
 agent's own LLM to judge the transcript against the objective, and re-prompts
-with the judge's "what is missing" until the judge says complete, the round
-cap (`max_iterations`) is reached, or something interrupts it. Everything
+with the judge's "what is missing" until the judge says complete, its audits
+stall, the round cap (`max_iterations`) is reached, or something interrupts it. Everything
 happens in the conversation's own history and event stream (no new or forked
 conversation). Progress is persisted and pushed as
 `ConversationStateUpdateEvent` rows with `key: "goal"` whose `value` is
-`{active, status: running|complete|capped|interrupted, iteration,
-max_iterations, objective, verdict}`; that is the only place a consumer can
+`{active, status: running|complete|capped|stalled|interrupted, iteration,
+max_iterations, stall_rounds, objective, verdict}`; that is the only place a consumer can
 read a goal's state, and it is what `/goal/resume` continues from, also after a
 restart. `/goal/stop` cancels only the loop, an ordinary user message
 supersedes it, and the loop holds a run slot for its whole lifetime.
@@ -37,6 +37,7 @@ Routes: `POST /api/conversations/{conversation_id}/goal`,
 - `F11.goal-followup`: an incomplete verdict records a `running` status with `iteration: 1` and that verdict, then posts a follow-up user message carrying the judge's `missing` text and runs another round.
 - `F11.goal-capped`: when no verdict says complete, the loop stops after `max_iterations` rounds with `status: capped`, `iteration` equal to the cap and the last verdict, after exactly one agent and one judge call per round.
 - `F11.goal-resume-finished`: `/goal/resume` after a `complete` or `capped` goal returns 400 `no_resumable_goal`.
+- `F11.goal-stalled`: a goal whose audits repeat the same outstanding items with no score rise for `stall_rounds` (3) rounds ends `stalled` before its cap, and `/goal/resume` resumes it.
 - `F11.goal-busy`: while a goal round is in flight, a second `/goal`, `/goal/resume` and `/run` return 409 and add no goal status; an omitted `max_iterations` defaults to 10.
 - `F11.goal-stop`: `/goal/stop` on an active loop returns 200 at once and records `interrupted` (`active: false`) with the same objective and iteration, but cancels only the loop: the in-flight round keeps the conversation `running` until it is interrupted.
 - `F11.goal-superseded`: a user message posted through `POST /events` while a loop is active cancels the loop (`interrupted`) and is recorded.
@@ -56,7 +57,8 @@ Routes: `POST /api/conversations/{conversation_id}/goal`,
 
 - REST: `POST /api/conversations/{conversation_id}/goal` with
   `{"objective": "...", "max_iterations": 3}` (`StartGoalRequest`;
-  `max_iterations` defaults to 10, minimum 1). Returns 200
+  `max_iterations` defaults to 10, minimum 1; `stall_rounds` defaults to 3,
+  minimum 2, `null` disables it, and a resume keeps it). Returns 200
   `{"success": true}` as soon as the loop is scheduled; 400
   `Goal objective must not be empty.` (blank objective), 404 unknown id,
   409 `Conversation run or goal loop already running.`, 429
@@ -262,13 +264,14 @@ control-agent-server api GET /api/conversations/count --query status=idle --chec
   control-agent-server ws start "/sockets/events/$X" --name f11-x --duration 300
   control-agent-server api POST "/api/conversations/$X/goal" --json '{"objective": "QA_F11 audit objective", "max_iterations": 2}' --expect 200 --save F11.goal-followup/start
   control-agent-server ws read f11-x --contains '"key": "goal", "value": {"active": false' --wait 60
-  control-agent-server conversation events "$X" --key goal --contains '"active": true, "status": "running", "iteration": 1, "max_iterations": 2, "objective": "QA_F11 audit objective", "verdict": {"score": 0.2, "complete": false, "missing": "QA_F11_MISSING"}' --expect-count 1 --save F11.goal-followup/round-1
+  control-agent-server conversation events "$X" --key goal --contains '"active": true, "status": "running", "iteration": 1, "max_iterations": 2, "objective": "QA_F11 audit objective", "verdict": {"score": 0.2, "complete": false, "missing": "QA_F11_MISSING", "outstanding": ["QA_F11_MISSING"]}' --expect-count 1 --save F11.goal-followup/round-1
   control-agent-server api GET "/api/conversations/$X/events/count" --query source=user --query body='audit iteration 1' --check . eq 1
   control-agent-server api GET "/api/conversations/$X/events/count" --query source=user --query body=QA_F11_MISSING --check . eq 1 --save F11.goal-followup/followup-count
   ```
   After round 1 the loop recorded `running` with `iteration: 1` and the
   judge's verdict, then posted one user message `The goal is NOT yet complete
-  (audit iteration 1). Outstanding: QA_F11_MISSING ...` and ran round 2.
+  (audit iteration 1). Outstanding:` with `- QA_F11_MISSING` on the next line,
+  and ran round 2.
 - **Round cap (`F11.goal-capped`).** The same loop's end.
   ```sh
   control-agent-server conversation events "$X" --key goal --contains '"active": false, "status": "capped", "iteration": 2, "max_iterations": 2' --expect-count 1 --save F11.goal-capped/goal-events
@@ -291,6 +294,18 @@ control-agent-server api GET /api/conversations/count --query status=idle --chec
   ```
   Both are 400 `no_resumable_goal` and add no goal status (`G` has one
   `running` status per round plus the `complete` one).
+- **Stall (`F11.goal-stalled`).** `X`'s stub repeats one verdict, so a new
+  goal with cap 4 stalls at round 3; the resume runs the one round left.
+  ```sh
+  control-agent-server ws start "/sockets/events/$X" --name f11-x2 --duration 300
+  control-agent-server api POST "/api/conversations/$X/goal" --json '{"objective": "QA_F11 stall objective", "max_iterations": 4}' --expect 200 --save F11.goal-stalled/start
+  control-agent-server ws read f11-x2 --contains '"key": "goal", "value": {"active": false, "status": "stalled", "iteration": 3, "max_iterations": 4, "objective": "QA_F11 stall objective"' --wait 60
+  control-agent-server api POST "/api/conversations/$X/goal/resume" --expect 200 --save F11.goal-stalled/resume
+  control-agent-server ws read f11-x2 --contains '"key": "goal", "value": {"active": false, "status": "capped", "iteration": 4, "max_iterations": 4, "objective": "QA_F11 stall objective"' --wait 60
+  control-agent-server ws stop f11-x2 --save F11.goal-stalled/frames
+  ```
+  The loop records `stalled` at iteration 3 of 4 with the last verdict; the
+  resumed loop runs round 4 and ends `capped`.
 - **Busy while a round is in flight (`F11.goal-busy`).** `H`'s model call
   hangs, which holds the first round open. No `max_iterations` is sent.
   ```sh

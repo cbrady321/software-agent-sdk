@@ -460,6 +460,77 @@ async def test_resume_without_resumable_goal_loop_raises(event_service, tmp_path
 
 
 @pytest.mark.asyncio
+async def test_stalled_goal_is_published_and_resumable(event_service, tmp_path):
+    # An unchanged server publishes a stall as is and can resume it.
+    await _start(event_service, tmp_path, "t1", "t2", "t3", "resumed")
+    try:
+        await event_service.start_goal_loop(
+            "build x",
+            judge_llm=_scripted(*(_NOT_DONE,) * 3, usage_id="judge"),
+        )
+        await asyncio.wait_for(event_service._goal_loop_task, timeout=15)
+        last = _goal_status_updates(event_service)[-1]
+        assert last["active"] is False
+        assert last["status"] == "stalled"
+        assert last["verdict"]["outstanding"] == ["tests"]
+
+        await event_service.resume_goal_loop(
+            judge_llm=_scripted(_DONE, usage_id="judge")
+        )
+        await asyncio.wait_for(event_service._goal_loop_task, timeout=15)
+        outcome = event_service._goal_loop_outcome
+        assert outcome is not None
+        assert outcome.status == "complete"
+        assert outcome.iterations == 4
+    finally:
+        await event_service.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stall_rounds", "status", "iterations"),
+    [(None, "capped", 4), (2, "stalled", 2)],
+    ids=["disabled-runs-to-cap", "stalls-at-two"],
+)
+async def test_goal_loop_honours_stall_rounds(
+    event_service, tmp_path, stall_rounds, status, iterations
+):
+    await _start(event_service, tmp_path, "t1", "t2", "t3", "t4")
+    try:
+        await event_service.start_goal_loop(
+            "build x",
+            judge_llm=_scripted(*(_NOT_DONE,) * 4, usage_id="judge"),
+            max_iterations=4,
+            stall_rounds=stall_rounds,
+        )
+        await asyncio.wait_for(event_service._goal_loop_task, timeout=15)
+        outcome = event_service._goal_loop_outcome
+        assert outcome is not None
+        assert (outcome.status, outcome.iterations) == (status, iterations)
+        assert _goal_status_updates(event_service)[-1]["stall_rounds"] == stall_rounds
+    finally:
+        await event_service.close()
+
+
+@pytest.mark.asyncio
+async def test_resume_keeps_disabled_stall_rounds(event_service, tmp_path):
+    await _start(event_service, tmp_path, "t2", "t3", "t4", "t5")
+    _persist_goal_status(
+        event_service, active=False, status="interrupted", stall_rounds=None
+    )
+    try:
+        await event_service.resume_goal_loop(
+            judge_llm=_scripted(*(_NOT_DONE,) * 4, usage_id="judge")
+        )
+        await asyncio.wait_for(event_service._goal_loop_task, timeout=15)
+        outcome = event_service._goal_loop_outcome
+        assert outcome is not None
+        assert (outcome.status, outcome.iterations) == ("capped", 5)
+    finally:
+        await event_service.close()
+
+
+@pytest.mark.asyncio
 async def test_resume_after_completed_goal_loop_raises(event_service, tmp_path):
     # A completed (or capped) goal loop is not resumable.
     await _start(event_service, tmp_path, "noop")
@@ -782,6 +853,7 @@ async def test_hard_kill_restart_marks_active_goal_interrupted_and_resumable(
             "status": "interrupted",
             "iteration": 1,
             "max_iterations": 5,
+            "stall_rounds": 3,
             "objective": "build x",
             "verdict": None,
         }

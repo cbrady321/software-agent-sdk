@@ -211,6 +211,11 @@ export interface StartGoalRequest {
    * to `10` when omitted.
    */
   max_iterations?: number;
+  /**
+   * Rounds repeating the same outstanding items before the goal stalls.
+   * Server requires `>= 2`, defaults to `3`; `null` disables it.
+   */
+  stall_rounds?: number | null;
 }
 
 export interface AskAgentResponse {

@@ -15413,6 +15413,12 @@ export type StartGoalRequest = {
    * The goal objective to pursue and audit.
    */
   objective: string;
+  /**
+   * Stall Rounds
+   *
+   * End the goal as stalled after this many rounds with the same outstanding requirements; null disables it.
+   */
+  stall_rounds?: number | null;
 };
 
 /**

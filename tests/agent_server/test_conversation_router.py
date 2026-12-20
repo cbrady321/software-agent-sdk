@@ -1418,8 +1418,36 @@ def test_start_goal_in_conversation_success(
         assert response.status_code == 200
         assert response.json()["success"] is True
         mock_event_service.start_goal_loop.assert_awaited_once_with(
-            "build x", max_iterations=10
+            "build x", max_iterations=10, stall_rounds=3
         )
+    finally:
+        client.app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize(("stall_rounds", "code"), [(None, 200), (1, 422)])
+def test_start_goal_stall_rounds(
+    client,
+    mock_conversation_service,
+    mock_event_service,
+    sample_conversation_id,
+    stall_rounds,
+    code,
+):
+    """/goal forwards stall_rounds; null disables it and 1 is refused."""
+    mock_conversation_service.get_event_service.return_value = mock_event_service
+    client.app.dependency_overrides[get_conversation_service] = lambda: (
+        mock_conversation_service
+    )
+    try:
+        response = client.post(
+            f"/api/conversations/{sample_conversation_id}/goal",
+            json={"objective": "build x", "stall_rounds": stall_rounds},
+        )
+        assert response.status_code == code
+        if code == 200:
+            mock_event_service.start_goal_loop.assert_awaited_once_with(
+                "build x", max_iterations=10, stall_rounds=None
+            )
     finally:
         client.app.dependency_overrides.clear()
 

@@ -2130,7 +2130,7 @@ describe('Auxiliary API clients', () => {
     );
   });
 
-  it('RemoteConversation.startGoal includes max_iterations only when provided and surfaces HttpError 409', async () => {
+  it('RemoteConversation.startGoal includes max_iterations and stall_rounds only when provided and surfaces HttpError 409', async () => {
     const agent = new Agent({ llm: { model: 'gpt-4o', api_key: 'k' } });
     const workspace = new RemoteWorkspace({ host: 'http://example.com', workingDir: '/tmp' });
     const conversation = new RemoteConversation(agent, workspace, {
@@ -2154,7 +2154,7 @@ describe('Auxiliary API clients', () => {
     );
 
     // A 409 from the server (run/goal already active) must propagate as HttpError,
-    // and maxIterations must be forwarded when supplied.
+    // and maxIterations and a null stallRounds must be forwarded when supplied.
     global.fetch = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ detail: 'Conversation run or goal loop already running.' }), {
         status: 409,
@@ -2162,14 +2162,20 @@ describe('Auxiliary API clients', () => {
         headers: { 'content-type': 'application/json' },
       })
     ) as typeof fetch;
-    const error = await conversation.startGoal('Fix the failing test', 5).catch((e: unknown) => e);
+    const error = await conversation
+      .startGoal('Fix the failing test', 5, null)
+      .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(HttpError);
     expect((error as HttpError).status).toBe(409);
     expect(global.fetch).toHaveBeenCalledWith(
       'http://example.com/api/conversations/conv-123/goal',
       expect.objectContaining({
         method: 'POST',
-        body: JSON.stringify({ objective: 'Fix the failing test', max_iterations: 5 }),
+        body: JSON.stringify({
+          objective: 'Fix the failing test',
+          max_iterations: 5,
+          stall_rounds: null,
+        }),
       })
     );
   });

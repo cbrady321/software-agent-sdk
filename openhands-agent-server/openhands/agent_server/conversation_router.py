@@ -552,7 +552,9 @@ async def start_goal_in_conversation(
 
     try:
         await event_service.start_goal_loop(
-            request.objective, max_iterations=request.max_iterations
+            request.objective,
+            max_iterations=request.max_iterations,
+            stall_rounds=request.stall_rounds,
         )
     except (ConversationAlreadyRunning, GoalAlreadyRunning):
         raise Conflict("Conversation run or goal loop already running.")

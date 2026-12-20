@@ -12,10 +12,14 @@ look for authoritative evidence in the transcript: file contents, command
 output, or test results produced by the agent. Treat missing, uncertain, or
 merely-claimed-but-unverified evidence as NOT satisfied.
 
+List each unmet requirement as its own short item in "outstanding" (an empty \
+list if complete). If an item is partly done, say how far (e.g. "3 of 12 tests \
+fail"). Repeat an earlier audit's wording for an item exactly only if you \
+re-checked it against the transcript and its state is unchanged.
+
 Respond with STRICT JSONand nothing else, in exactly this shape:
 {"score": <float 0.0-1.0, probability the FULL objective is provably done>, \
-"complete": <true|false>, "missing": "<concise description of what remains, or \
-an empty string if complete>"}"""
+"complete": <true|false>, "outstanding": ["<one unmet requirement>", ...]}"""
 
 
 JUDGE_USER_PROMPT: Final[str] = """\
@@ -45,7 +49,8 @@ template survives ``.format(objective=..., transcript=...)``."""
 
 FOLLOWUP_PROMPT: Final[str] = """The goal is NOT yet complete (audit iteration \
 {iteration}).
-Outstanding: {missing}
+Outstanding:
+{missing}
 
 Inspect the real current state of the workspace (do not rely on memory). For \
 each remaining requirement, make concrete progress and gather authoritative \
